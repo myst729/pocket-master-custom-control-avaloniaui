@@ -26,6 +26,10 @@ internal sealed class Session
     private Pending? _pending;
     private bool _connected;
     private CancellationTokenSource? _heartCts;
+    // 握手期固件日志缓冲：打开串口触发 ESP32 复位，启动日志必然早于 ping 校验通过的"已连接"。
+    // 探测期暂存，校验通过后按到达顺序冲刷；探测失败直接丢弃（对齐网页版 handshakeLines）。
+    private bool _bufferingHandshake;
+    private readonly List<string> _handshakeLines = new();
 
     private sealed class Pending
     {
@@ -77,6 +81,8 @@ internal sealed class Session
 
             _connected = true;
             _readCts = new CancellationTokenSource();
+            _handshakeLines.Clear();
+            _bufferingHandshake = true; // 探测期暂存固件启动日志，成功后冲刷、失败丢弃
             _ = Task.Run(() => ReadLoop(_readCts!.Token));
 
             // ping 探测：最多 2 次，确认是本产品固件；两次之间留 250ms 重试间隔
@@ -92,6 +98,8 @@ internal sealed class Session
                     Log(string.IsNullOrEmpty(ver)
                         ? "已校验设备标识"
                         : $"已校验设备标识 · 固件 {ver}", LogClass.Ok);
+                    // 校验通过后再冲刷握手期暂存的固件日志，呈现顺序：连接 → 校验 → 固件信息。
+                    FlushHandshakeLog();
                     _ = StartHeartbeat();
                     Ui(() => _onConnected(true));
                     return true;
@@ -99,12 +107,17 @@ internal sealed class Session
                 res?.Dispose();
                 if (i == 0) await Task.Delay(250);
             }
+            // 探测失败：丢弃暂存日志，下一轮重新收集。
+            _bufferingHandshake = false;
+            lock (_handshakeLines) _handshakeLines.Clear();
             Log("设备未回应正确的 ping，可能不是目标固件", LogClass.Err);
             DisconnectCore("设备无响应");
             return false;
         }
         catch (Exception ex)
         {
+            _bufferingHandshake = false;
+            lock (_handshakeLines) _handshakeLines.Clear();
             Log($"连接失败：{ex.Message}", LogClass.Err);
             DisconnectCore("连接失败");
             return false;
@@ -182,10 +195,23 @@ internal sealed class Session
             LogResponse(line, doc, hit.Quiet);
             hit.Tcs.TrySetResult(doc!);
         }
+        else if (_bufferingHandshake && doc is null)
+        {
+            // 探测期的纯文本固件日志先暂存，校验通过后再按序冲刷。
+            lock (_handshakeLines) _handshakeLines.Add(line);
+        }
         else
         {
             LogResponse(line, doc);
         }
+    }
+
+    private void FlushHandshakeLog()
+    {
+        _bufferingHandshake = false;
+        string[] lines;
+        lock (_handshakeLines) { lines = _handshakeLines.ToArray(); _handshakeLines.Clear(); }
+        foreach (var line in lines) Log(line, LogClassifier.Classify(line));
     }
 
     // help 回包的 text 是转义过的多行文本（\n / \"），整行回显会挤成一条且满是转义符。

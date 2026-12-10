@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.IO.Ports;
 using System.Linq;
 using System.Text.Json;
@@ -27,7 +28,11 @@ public partial class MainWindow : Window
     private readonly CancellationTokenSource _scanCts = new();
     private bool _busy;
     private bool _connecting;          // 正在探测端口，避免扫描循环重入
-    private bool _manualDisconnect;    // 用户主动断开后暂停自动连接（对齐网页版）
+    private bool _manualDisconnect;    // 用户主动断开/休眠后暂停自动连接（对齐网页版）
+    private HashSet<string>? _portBaseline; // 暂停态端口基线：检测到新端口（重新插拔）自动恢复扫描
+    private static readonly TimeSpan PortWatchInterval = TimeSpan.FromMilliseconds(400);
+    // 分步上手引导状态：-1 未显示，0..3 当前步骤（对齐网页版 GUIDE_STEPS）。
+    private int _guideStep = -1;
     private readonly List<string> _cmdHistory = new();
     private int _cmdHistoryIndex;
     private bool _debugEnabled;        // 命令工具的上位机开关，不发给设备
@@ -57,6 +62,21 @@ public partial class MainWindow : Window
             HelpOverlay.IsVisible = true;
         };
         HelpView.CloseRequested += (_, _) => HelpOverlay.IsVisible = false;
+        // 对齐网页版 helpModal 点遮罩关闭（内容区点击不会冒泡到 HelpMask）。
+        HelpMask.PointerPressed += (_, _) => HelpOverlay.IsVisible = false;
+        // 上手引导：标题旁 ? 重看；上一步/下一步/完成/跳过。
+        StartTip.PointerPressed += (_, _) => OpenGuide();
+        GuidePrev.Click += (_, _) =>
+        {
+            if (_guideStep > 0) { _guideStep--; RenderGuide(); }
+        };
+        GuideNext.Click += (_, _) =>
+        {
+            var steps = BuildGuideSteps();
+            if (_guideStep < steps.Count - 1) { _guideStep++; RenderGuide(); }
+            else FinishGuide(true);
+        };
+        GuideSkip.Click += (_, _) => FinishGuide(true);
         // 确认覆盖层：对齐网页版 HTML 弹窗，取消/确定都落到同一个 TCS
         ConfirmCancel.Click += (_, _) => FinishConfirm(false);
         ConfirmOk.Click += (_, _) => FinishConfirm(true);
@@ -78,6 +98,15 @@ public partial class MainWindow : Window
 
         BuildNote();
         RefreshButtons(false); // 初始未连接：禁用配置按钮与按键表编辑
+        // Esc 关闭浮层：确认框优先（更紧急，与网页版一致），其次手册。
+        KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape) return;
+            if (ConfirmOverlay.IsVisible) { FinishConfirm(false); e.Handled = true; }
+            else if (HelpOverlay.IsVisible) { HelpOverlay.IsVisible = false; e.Handled = true; }
+            else if (_guideStep >= 0) { FinishGuide(true); e.Handled = true; }
+        };
+        Opened += (_, _) => MaybeAutoOpenGuide(); // 布局完成后再弹引导，定位才准确
         Closed += (_, _) => { _scanCts.Cancel(); _session?.Disconnect(); };
         _ = AutoConnectLoopAsync();
     }
@@ -120,7 +149,15 @@ public partial class MainWindow : Window
         {
             while (!token.IsCancellationRequested)
             {
-                if (_session!.Connected || _manualDisconnect || _connecting)
+                // 暂停态：不打开任何端口（避免 DTR/RTS 抖动唤醒休眠设备），只定时枚举端口。
+                // 检测到新端口（重新插拔产生新端口名）即恢复自动扫描（对齐网页版 startPortWatch）。
+                if (_manualDisconnect)
+                {
+                    await Task.Delay(PortWatchInterval, token);
+                    WatchForReplug();
+                    continue;
+                }
+                if (_session!.Connected || _connecting)
                 {
                     await Task.Delay(400, token);
                     continue;
@@ -152,6 +189,28 @@ public partial class MainWindow : Window
         catch (OperationCanceledException) { }
     }
 
+    // 暂停态下只枚举端口，不打开端口：休眠设备仍插着、端口名不变；重新插拔会产生新端口名。
+    // 首次进入暂停态记录基线，之后发现基线之外的新端口即视为重新插入，恢复自动连接。
+    private void WatchForReplug()
+    {
+        var current = new HashSet<string>(SerialPort.GetPortNames());
+        if (_portBaseline is null) { _portBaseline = current; return; }
+        bool replugged = current.Any(p => !_portBaseline.Contains(p));
+        if (!replugged) return;
+        _portBaseline = null;
+        _manualDisconnect = false;
+        AppendLog("检测到设备重新插入，正在连接…", LogClass.Info);
+        RefreshButtons(false);
+    }
+
+    // 进入暂停态：记录端口基线并标记手动断开，等待重新插拔或手动点连接按钮。
+    private void EnterPausedState(string reason)
+    {
+        _manualDisconnect = true;
+        _portBaseline = new HashSet<string>(SerialPort.GetPortNames());
+        _session!.Disconnect(reason);
+    }
+
     // 优先尝试高编号串口（板载 CH343P 通常不是 COM1/COM2），与设备标识探测顺序无关。
     private static IEnumerable<string> SortPorts(string[] ports) =>
         ports.OrderByDescending(p =>
@@ -166,24 +225,25 @@ public partial class MainWindow : Window
     {
         if (_session!.Connected)
         {
-            _manualDisconnect = true;           // 暂停自动连接，避免刚让出的端口立刻被占回
-            _session.Disconnect("设备已断开");
+            EnterPausedState("设备已断开");       // 暂停自动连接，避免刚让出的端口立刻被占回
         }
         else
         {
             _manualDisconnect = false;          // 恢复自动连接
+            _portBaseline = null;
             AppendLog("正在重新查找设备…", LogClass.Info);
+            RefreshButtons(false);             // 查找中禁用连接按钮，对齐网页版
         }
     }
 
     private void OnConnectedChanged(bool connected)
     {
-        ConnectButton.Content = connected ? "断开设备" : "连接设备";
         RefreshButtons(connected);
+        StartTip.IsVisible = !connected; // 未连接时显示重看引导图标（对齐网页版 startTip）
         if (connected)
         {
             // 对齐网页版 markConnected：用 ping 响应里的 verbose 同步详细日志按钮。
-            VerboseButton.Content = $"详细日志：{(_session!.Verbose ? "开" : "关")}";
+            SetVerboseUi(_session!.Verbose);
             // 对齐网页版 markConnected → doGet(true)：连上即自动读取当前按键配置填入表单。
             _ = AutoReadKeysAsync();
         }
@@ -192,7 +252,7 @@ public partial class MainWindow : Window
             // 对齐网页版 setDisconnected：清空表格内容、复位脏标记与详细日志状态。
             foreach (var r in _rows) r.Blank();
             UpdateDirty();
-            VerboseButton.Content = "详细日志：关";
+            SetVerboseUi(false);
         }
     }
 
@@ -255,7 +315,8 @@ public partial class MainWindow : Window
     private async Task OnReset(object? sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        if (!await Confirm("恢复默认配置", "确定要恢复默认的按键配置？新配置将立即生效。", "恢复默认")) return;
+        if (!await Confirm("恢复默认配置",
+                "确定要恢复默认的按键配置？该操作会重置设备内已保存的按键功能，新配置将立即生效。", "恢复默认")) return;
         SetBusy(true);
         var keys = await _session!.ResetAsync();
         bool reloadOk = keys is not null && await _session.ReloadAsync();
@@ -270,7 +331,7 @@ public partial class MainWindow : Window
     {
         if (_busy) return;
         if (!await Confirm("清除配对信息",
-                "确定要清除配对信息？设备会重启并重新搜索 Pocket Master，按键配置不受影响。", "清除"))
+                "确定要清除配对信息？该操作会删除设备已配对的 Pocket Master 蓝牙地址，设备将自动重启并重新搜索附近的 Pocket Master 蓝牙信号。已保存的按键配置不受影响。", "清除"))
             return;
         SetBusy(true);
         bool ok = await _session!.ForgetAsync();
@@ -292,10 +353,18 @@ public partial class MainWindow : Window
         SetBusy(false);
         if (res is bool on)
         {
-            VerboseButton.Content = $"详细日志：{(on ? "开" : "关")}";
+            SetVerboseUi(on);
             AppendLog($"扫描详细日志已{(on ? "打开" : "关闭")}", LogClass.Info);
         }
         else AppendLog("详细日志切换失败", LogClass.Err);
+    }
+
+    // 对齐网页版 setVerboseState：文字 + active 高亮同步。
+    private void SetVerboseUi(bool on)
+    {
+        VerboseButton.Content = $"详细日志：{(on ? "开" : "关")}";
+        if (on) VerboseButton.Classes.Add("active");
+        else VerboseButton.Classes.Remove("active");
     }
 
     // ---------- 日志区命令框 ----------
@@ -402,9 +471,9 @@ public partial class MainWindow : Window
                 }
                 else if (parsed.input.Equals("sleep", StringComparison.OrdinalIgnoreCase))
                 {
-                    // 对齐网页版：回包后进入暂停态，避免扫描端口时 DTR/RTS 抖动唤醒刚休眠的设备。
-                    _manualDisconnect = true;
-                    _session.Disconnect("设备已进入休眠，等待重新插拔 USB 或手动连接");
+                    // 对齐网页版：回包后进入暂停态，避免扫描端口时 DTR/RTS 抖动唤醒刚休眠的设备；
+                    // 同时监听端口变化，重新插拔后自动恢复连接。
+                    EnterPausedState("设备已进入休眠，等待重新插拔 USB 或手动连接");
                 }
             }
         }
@@ -444,8 +513,15 @@ public partial class MainWindow : Window
 
     private void UpdateDirty()
     {
-        int n = _rows.Count(r => r.IsDirty);
-        DirtyText.Text = n > 0 ? $"有 {n} 处未保存" : "";
+        int n = 0;
+        foreach (var r in _rows)
+        {
+            bool dirty = r.IsDirty;
+            r.SetDirtyVisual(dirty);
+            if (dirty) n++;
+        }
+        // 对齐网页版 refreshDirty 的措辞："N 个按键有未保存修改"。
+        DirtyText.Text = n > 0 ? $"{n} 个按键有未保存修改" : "";
     }
 
     // ---------- 状态 / 日志 ----------
@@ -464,7 +540,8 @@ public partial class MainWindow : Window
             var ts = DateTime.Now.ToString("HH:mm:ss");
             col.Add(new Run($"[{ts}] ") { Foreground = new SolidColorBrush(Color.Parse("#8b93a1")) });
             col.Add(new Run(line + "\n") { Foreground = new SolidColorBrush(Color.Parse(LogClassifier.ToColor(cls))) });
-            int max = 400;
+            // 对齐网页版 MAX_LOG_LINES=300：每个日志由时间戳+内容两个 Run 组成。
+            const int max = 300;
             while (col.Count > max * 2) col.RemoveAt(0);
             LogScroll.Offset = new Vector(0, double.MaxValue);
         });
@@ -479,6 +556,9 @@ public partial class MainWindow : Window
     private void RefreshButtons(bool connected)
     {
         bool on = !_busy && connected;
+        // 对齐网页版 syncConnectionButton：查找中禁用；主动断开/休眠的暂停态可点重连；已连接可断开。
+        ConnectButton.IsEnabled = !_busy && (connected || _manualDisconnect);
+        ConnectButton.Content = connected ? "断开设备" : "连接设备";
         ReadButton.IsEnabled = on;
         SaveButton.IsEnabled = on;
         ResetButton.IsEnabled = on;
@@ -521,6 +601,103 @@ public partial class MainWindow : Window
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
         catch { }
     }
+
+    // ---------- 分步上手引导（对齐网页版 GUIDE_STEPS） ----------
+
+    private sealed record GuideStepDef(Func<Control> Target, string Title, string Desc);
+
+    private List<GuideStepDef> BuildGuideSteps() => new()
+    {
+        new(() => ConnectButton, "连接设备", "连接控制器，首次使用请确认 USB 线已接好。"),
+        new(() => ReadButton, "读取配置", "配置工具会从设备读取当前保存的按键功能。"),
+        new(() => SaveButton, "保存改动", "调整好每个按键的功能和取值，保存后立刻生效。"),
+        new(() => HelpButton, "阅读用户手册", "了解更详细的用法和常见问题的解决办法。"),
+    };
+
+    private static string GuideDonePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "pocket-master-custom-control", "guide-done");
+
+    private static bool GuideDone => File.Exists(GuideDonePath);
+
+    private static void MarkGuideDone()
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(GuideDonePath)!;
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(GuideDonePath, "1");
+        }
+        catch { /* 无写权限时忽略，下次仍会弹，不影响功能 */ }
+    }
+
+    private void MaybeAutoOpenGuide()
+    {
+        if (!GuideDone) OpenGuide();
+    }
+
+    private void OpenGuide()
+    {
+        _guideStep = 0;
+        GuideOverlay.IsVisible = true;
+        RenderGuide();
+    }
+
+    // 完成或跳过都写持久化标记（对齐网页版 guideDone()）。
+    private void FinishGuide(bool done)
+    {
+        if (done) MarkGuideDone();
+        _guideStep = -1;
+        GuideOverlay.IsVisible = false;
+    }
+
+    private void RenderGuide()
+    {
+        var steps = BuildGuideSteps();
+        if (_guideStep < 0 || _guideStep >= steps.Count) return;
+        var step = steps[_guideStep];
+        GuideStep.Text = $"{_guideStep + 1} / {steps.Count}";
+        GuideTitle.Text = step.Title;
+        GuideDesc.Text = step.Desc;
+        GuidePrev.IsEnabled = _guideStep > 0;
+        GuideNext.Content = _guideStep == steps.Count - 1 ? "完成" : "下一步";
+        PlaceGuide(step.Target());
+    }
+
+    // 把高亮圈与卡片摆到目标按钮附近：圈跟随按钮矩形，卡片优先放按钮下方，
+    // 空间不够放上方，并夹在窗口范围内（对齐网页版 placeGuide 的定位逻辑）。
+    private void PlaceGuide(Control target)
+    {
+        var pos = target.TranslatePoint(new Point(0, 0), RootGrid);
+        if (pos is not Point p) return;
+        double w = target.Bounds.Width, h = target.Bounds.Height;
+        const double pad = 4;
+        double hx = p.X - pad, hy = p.Y - pad, hw = w + pad * 2, hh = h + pad * 2;
+        GuideHole.Margin = new Thickness(hx, hy, 0, 0);
+        GuideHole.Width = hw;
+        GuideHole.Height = hh;
+
+        // 四块遮罩围出高亮洞：上/下横跨整窗，左/右只覆盖洞的纵向范围。
+        // 洞内由 GuideHole（全透明背景 + 命中测试）拦截点击，对齐网页版：
+        // 高亮的控件看得见但点不动，整个界面只能操作卡片上的上一步/下一步/跳过。
+        double vw = RootGrid.Bounds.Width, vh = RootGrid.Bounds.Height;
+        GuideMaskTop.Margin = new Thickness(0, 0, 0, 0);
+        GuideMaskTop.Width = vw; GuideMaskTop.Height = Math.Max(0, hy);
+        GuideMaskBottom.Margin = new Thickness(0, hy + hh, 0, 0);
+        GuideMaskBottom.Width = vw; GuideMaskBottom.Height = Math.Max(0, vh - hy - hh);
+        GuideMaskLeft.Margin = new Thickness(0, hy, 0, 0);
+        GuideMaskLeft.Width = Math.Max(0, hx); GuideMaskLeft.Height = hh;
+        GuideMaskRight.Margin = new Thickness(hx + hw, hy, 0, 0);
+        GuideMaskRight.Width = Math.Max(0, vw - hx - hw); GuideMaskRight.Height = hh;
+
+        double cardW = 320, cardH = 170;
+        double left = p.X + w / 2 - cardW / 2;
+        left = Math.Max(8, Math.Min(left, RootGrid.Bounds.Width - cardW - 8));
+        double top = p.Y + h + 10;
+        if (top + cardH > RootGrid.Bounds.Height - 8) top = p.Y - cardH - 10;
+        top = Math.Max(8, top);
+        GuideCard.Margin = new Thickness(left, top, 0, 0);
+    }
 }
 
 /// 单行按键 UI：KEYn + 功能下拉 + 取值控件（下拉/滑块/隐藏），持有设备快照做 dirty 判断。
@@ -535,6 +712,7 @@ internal sealed class KeyRowUi
     private readonly TextBlock _valueLabel;
     private readonly Grid _rangeHost;   // range 模式：滑块 + 数值标签
     private readonly Grid _valueHost;   // 取值列容器，需让子元素撑满列宽
+    private readonly TextBlock _keyLabel; // KEYn 文字：修改后变警示黄（对齐网页版 tr.changed td:first-child）
     private int _devCc = -1, _devValue = -1, _devChannel = 1;
     private bool _setting; // 程序填充时抑制变更回调
 
@@ -542,7 +720,12 @@ internal sealed class KeyRowUi
     public int Cc { get; private set; }
     public int Value { get; private set; }
     public int Channel { get; private set; } = 1;
-    public bool IsDirty => Cc != _devCc || Value != _devValue || Channel != _devChannel;
+    // 未读取过设备配置（_devCc=-1）时不算修改，对齐网页版 isRowChanged 的 !dev 分支。
+    public bool IsDirty => _devCc >= 0 && (Cc != _devCc || Value != _devValue || Channel != _devChannel);
+
+    // 网页版 tr.changed td:first-child 变警示黄；未连接/未读配置时恢复常态色。
+    public void SetDirtyVisual(bool dirty) =>
+        _keyLabel.Foreground = new SolidColorBrush(Color.Parse(dirty ? "#f0b429" : "#e6e8eb"));
 
     public KeyRowUi(int key, List<CcItem> ccTable, Action onChanged)
     {
@@ -556,22 +739,30 @@ internal sealed class KeyRowUi
             ItemsSource = ccTable.Select(c => c.Label).ToList(),
         };
         _valueBox = new ComboBox { HorizontalAlignment = HAlign.Stretch, FontSize = 13 };
+        // 子控件可见性由父容器 _rangeHost 统一控制，这里不能再设 IsVisible=false，
+        // 否则 range 模式下父容器显示、滑块/数值仍隐藏，表现为"range 没有取值控件"。
+        // 高度给足到能完整放下 thumb（20px 太矮会把圆形 thumb 裁掉一截）。
+        // 32px 略小于功能列 ComboBox 高度（~33px），既不撑高整行，也给 thumb 留出上下空间。
         _valueSlider = new Slider
         {
-            Minimum = 0, Maximum = 100, HorizontalAlignment = HAlign.Stretch, IsVisible = false,
+            Minimum = 0, Maximum = 100, HorizontalAlignment = HAlign.Stretch,
+            VerticalAlignment = VAlign.Center, Height = 32,
         };
+        _valueSlider.Classes.Add("keyRange");
         _valueLabel = new TextBlock
         {
             FontSize = 12, Foreground = new SolidColorBrush(Color.Parse("#8b93a1")),
-            VerticalAlignment = VAlign.Center, IsVisible = false, MinWidth = 28,
+            VerticalAlignment = VAlign.Center, MinWidth = 28,
             TextAlignment = TextAlignment.Right,
         };
         // 原用水平 StackPanel：排列方向上子元素按内容宽度测量，ComboBox 的 Stretch 不生效，
         // 取值控件不会随列宽变化。改用 Grid + "*,Auto"，下拉/滑块占满列，数值标签固定宽度靠右。
+        // 同样垂直居中，避免滑块行与其它行高度不一致。
         _rangeHost = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-            HorizontalAlignment = HAlign.Stretch, IsVisible = false,
+            HorizontalAlignment = HAlign.Stretch, VerticalAlignment = VAlign.Center,
+            IsVisible = false,
         };
         Grid.SetColumn(_valueSlider, 0);
         Grid.SetColumn(_valueLabel, 1);
@@ -581,6 +772,13 @@ internal sealed class KeyRowUi
         _valueHost = new Grid { HorizontalAlignment = HAlign.Stretch, VerticalAlignment = VAlign.Center };
         _valueHost.Children.Add(_valueBox);
         _valueHost.Children.Add(_rangeHost);
+
+        _keyLabel = new TextBlock
+        {
+            Text = $"KEY{_key}", FontSize = 13,
+            Foreground = new SolidColorBrush(Color.Parse("#e6e8eb")),
+            VerticalAlignment = VAlign.Center,
+        };
 
         _ccBox.SelectionChanged += (_, _) =>
         {
@@ -621,12 +819,7 @@ internal sealed class KeyRowUi
             VerticalAlignment = VAlign.Center,
             Margin = new Thickness(10, 0, 10, 0),
         };
-        keyCell.Children.Add(new TextBlock
-        {
-            Text = $"KEY{_key}", FontSize = 13,
-            Foreground = new SolidColorBrush(Color.Parse("#e6e8eb")),
-            VerticalAlignment = VAlign.Center,
-        });
+        keyCell.Children.Add(_keyLabel);
         // 左边距放在圆圈外层：若放在问号 TextBlock 上，会把文字挤出 14px 圆，导致 ? 与圆不居中。
         var helpBorder = new Border
         {

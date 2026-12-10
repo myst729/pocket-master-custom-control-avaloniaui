@@ -48,6 +48,20 @@
         <Style Selector="TextBlock.TitleLink:pointerover">
             <Setter Property="Foreground" Value="{StaticResource LinkBrush}"/>
         </Style>
+        <!-- 按键表取值滑块：对齐网页版 input[type=range]（轨道 4px / thumb 14px）。
+             缩小 thumb 并让其相对轨道居中，避免默认大 thumb 被 Slider 容器裁掉一截。 -->
+        <Style Selector="Slider.keyRange">
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Slider.keyRange /template/ Border#TrackRect">
+            <Setter Property="Height" Value="4"/>
+        </Style>
+        <Style Selector="Slider.keyRange /template/ Thumb">
+            <Setter Property="Width" Value="14"/>
+            <Setter Property="Height" Value="14"/>
+        </Style>
         <Style Selector="Button.primary">
             <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
             <Setter Property="Foreground" Value="White"/>
@@ -66,9 +80,58 @@
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Cursor" Value="Hand"/>
         </Style>
+
+        <!-- Fluent2 主题会给 Button 注入自己的 :pointerover/:pressed 模板背景（灰色），
+             盖住上面的自定义外观，使 ghost/primary/danger 悬浮按下都变成普通按钮。
+             必须显式覆盖模板内 ContentPresenter 的背景；颜色对齐网页版 style.css：
+             ghost 悬浮透明底+蓝边、primary 悬浮保持蓝底、danger 悬浮暗红底+亮红边。 -->
+        <!-- 每类按钮同时覆盖 Button 属性层与模板 ContentPresenter 层：
+             Fluent2 的 ^:pointerover 在属性层设灰底、/template/ 层也可能设，
+             .ghost/.primary/.danger 选择器更具体，必胜负。 -->
+        <Style Selector="Button.ghost:pointerover">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+        </Style>
+        <Style Selector="Button.ghost:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="Transparent"/>
+        </Style>
+        <Style Selector="Button.ghost:pressed">
+            <Setter Property="Background" Value="#1c2c46"/>
+        </Style>
+        <Style Selector="Button.ghost:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="#1c2c46"/>
+        </Style>
+        <Style Selector="Button.ghost.active:pointerover">
+            <Setter Property="Background" Value="Transparent"/>
+        </Style>
+        <Style Selector="Button.primary:pointerover">
+            <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
+        </Style>
+        <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
+        </Style>
+        <Style Selector="Button.primary:pressed">
+            <Setter Property="Background" Value="#3d6fd8"/>
+        </Style>
+        <Style Selector="Button.primary:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="#3d6fd8"/>
+        </Style>
+        <Style Selector="Button.danger:pointerover">
+            <Setter Property="Background" Value="#3a2022"/>
+            <Setter Property="BorderBrush" Value="#ef5b5b"/>
+        </Style>
+        <Style Selector="Button.danger:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="#3a2022"/>
+        </Style>
+        <Style Selector="Button.danger:pressed">
+            <Setter Property="Background" Value="#452428"/>
+        </Style>
+        <Style Selector="Button.danger:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="#452428"/>
+        </Style>
     </Window.Styles>
 
-    <Grid>
+    <Grid x:Name="RootGrid">
     <DockPanel>
         <!-- ===== 顶栏 ===== -->
         <Border DockPanel.Dock="Top" Background="{StaticResource HeaderBrush}"
@@ -104,6 +167,13 @@
                                VerticalAlignment="Center" Cursor="Hand"/>
                     <TextBlock x:Name="TitleArrow" Text="↗" FontSize="13" Foreground="{StaticResource MutedBrush}"
                                Margin="4,0,0,0" VerticalAlignment="Top" Cursor="Hand"/>
+                    <!-- 未连接时显示：重看上手引导（对齐网页版 startTip） -->
+                    <Border x:Name="StartTip" Width="20" Height="20" CornerRadius="10" Margin="10,0,0,0"
+                            Background="Transparent" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                            VerticalAlignment="Center" Cursor="Hand" ToolTip.Tip="重看上手引导">
+                        <TextBlock Text="?" FontSize="11" Foreground="{StaticResource MutedBrush}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
                 </StackPanel>
 
                 <!-- 操作区 -->
@@ -179,7 +249,7 @@
 
         <!-- ===== 手册覆盖层（原窗体切换，不新开窗口） ===== -->
         <Grid x:Name="HelpOverlay" IsVisible="False">
-            <Border Background="#99000000"/>
+            <Border x:Name="HelpMask" Background="#99000000"/>
             <Border MaxWidth="1200" Margin="24"
                     HorizontalAlignment="Center" VerticalAlignment="Stretch"
                     Background="#1c1f26" BorderBrush="#2b3038" BorderThickness="1"
@@ -204,6 +274,41 @@
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
                         <Button x:Name="ConfirmCancel" Classes="ghost" Content="取消"/>
                         <Button x:Name="ConfirmOk" Classes="danger" Content="确定"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- ===== 分步上手引导（对齐网页版 guide：高亮圈 + 跟随卡片 + 四块遮罩围洞） ===== -->
+        <Grid x:Name="GuideOverlay" IsVisible="False">
+            <!-- 四块半透明遮罩围出高亮洞：遮住其余 UI 且拦截点击（对齐网页版 box-shadow 9999px）。
+                 四块尺寸由 PlaceGuide 按高亮圈矩形实时计算，与下面的高亮圈一起铺满整窗。 -->
+            <Border x:Name="GuideMaskTop" Background="#8c000000" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+            <Border x:Name="GuideMaskBottom" Background="#8c000000" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+            <Border x:Name="GuideMaskLeft" Background="#8c000000" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+            <Border x:Name="GuideMaskRight" Background="#8c000000" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+            <!-- 高亮圈：定位到目标按钮。全透明背景 + 命中测试开启，让圈内区域拦截点击——
+                 对齐网页版 .guide 全屏容器吃掉点击：高亮的控件看得见但点不动，只能走卡片按钮。 -->
+            <Border x:Name="GuideHole" Background="#00000000" IsHitTestVisible="True"
+                    BorderBrush="{StaticResource AccentBrush}" BorderThickness="2"
+                    CornerRadius="8" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+            <Border x:Name="GuideCard" Width="320" Padding="14,16"
+                    Background="#1c1f26" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                    CornerRadius="10" HorizontalAlignment="Left" VerticalAlignment="Top">
+                <StackPanel>
+                    <Grid Margin="0,0,0,8">
+                        <TextBlock x:Name="GuideStep" Text="1 / 4" FontSize="12"
+                                   Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
+                        <Button x:Name="GuideSkip" Content="跳过" Classes="ghost" HorizontalAlignment="Right"
+                                Padding="4,2" FontSize="12"/>
+                    </Grid>
+                    <TextBlock x:Name="GuideTitle" Text="连接设备" FontSize="14" FontWeight="SemiBold"
+                               Foreground="{StaticResource TextBrush}"/>
+                    <TextBlock x:Name="GuideDesc" Text="" FontSize="12" TextWrapping="Wrap" LineHeight="19"
+                               Foreground="{StaticResource MutedBrush}" Margin="0,6,0,14"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
+                        <Button x:Name="GuidePrev" Content="上一步" Classes="ghost"/>
+                        <Button x:Name="GuideNext" Content="下一步" Classes="primary"/>
                     </StackPanel>
                 </StackPanel>
             </Border>
