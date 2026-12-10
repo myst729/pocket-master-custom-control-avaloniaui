@@ -1,0 +1,109 @@
+# Pocket Master Custom Control（Avalonia 版）三平台构建
+# 触发：push 到 master/main，或 Actions 页面手动触发
+#
+# 目录布局（关键）：本仓库 checkout 到 src-avalon/，主仓库 checkout 到同级 pocket-master-custom-control/，
+# 使 csproj 中的 ../pocket-master-custom-control/USAGE.md 相对路径成立，保持 USAGE.md 唯一内容源。
+# 产物名由 csproj 的 <AssemblyName> 决定：Pocket Master Custom Control。
+# Windows/Linux：自包含单文件；macOS：arm64 + x64 分别发布后 lipo 合成 universal（对齐 Tauri）。
+# 均自包含，最终用户无需安装 .NET 运行时。
+
+name: Build (Avalonia)
+
+on:
+  push:
+    branches: ["master"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+            artifact: avalonia_windows
+          - os: macos-latest
+            rid: osx-arm64
+            artifact: avalonia_macos
+          - os: ubuntu-latest
+            rid: linux-x64
+            artifact: avalonia_linux
+    steps:
+      # 本仓库放到 src-avalon/，主仓库放到同级 pocket-master-custom-control/。
+      - uses: actions/checkout@v7
+        with:
+          path: src-avalon
+
+      # USAGE.md 唯一来源：主仓库。sparse checkout 只取该文件。
+      - name: Checkout USAGE.md source repo
+        uses: actions/checkout@v7
+        with:
+          repository: myst729/pocket-master-custom-control
+          path: pocket-master-custom-control
+          sparse-checkout: USAGE.md
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+
+      - name: Verify USAGE.md
+        shell: bash
+        run: test -f pocket-master-custom-control/USAGE.md && echo "USAGE.md OK"
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+          cache: true
+          cache-dependency-path: src-avalon/PocketAvalon.csproj
+
+      # Windows / Linux：单架构自包含单文件
+      - name: Publish
+        if: runner.os != 'macOS'
+        shell: bash
+        working-directory: src-avalon
+        run: |
+          # 发布形态的公共属性（SelfContained / PublishSingleFile /
+          # IncludeNativeLibrariesForSelfExtract / DebugType）统一在
+          # Directory.Build.props 中定义，与本地 _build.sh 共用同一份。
+          dotnet publish PocketAvalon.csproj -c Release -r ${{ matrix.rid }} --nologo
+          OUT="bin/Release/net10.0/${{ matrix.rid }}/publish"
+          rm -f "$OUT"/*.pdb
+          ls -lh "$OUT"
+
+      # macOS：分别发布 arm64 与 x64，再用 lipo 合成 universal 二进制（对齐 Tauri 的 universal-apple-darwin）。
+      - name: Publish (macOS Universal)
+        if: runner.os == 'macOS'
+        shell: bash
+        working-directory: src-avalon
+        run: |
+          APP="Pocket Master Custom Control"
+          # 公共发布属性来自 Directory.Build.props，与 Windows/Linux 步骤同源
+          dotnet publish PocketAvalon.csproj -c Release -r osx-arm64 --nologo
+          dotnet publish PocketAvalon.csproj -c Release -r osx-x64   --nologo
+          ARM="bin/Release/net10.0/osx-arm64/publish/$APP"
+          X64="bin/Release/net10.0/osx-x64/publish/$APP"
+          OUT="bin/Release/net10.0/universal/publish"
+          mkdir -p "$OUT"
+          lipo -create "$ARM" "$X64" -output "$OUT/$APP"
+          chmod +x "$OUT/$APP"
+          rm -f "bin/Release/net10.0/osx-arm64/publish"/*.pdb \
+                "bin/Release/net10.0/osx-x64/publish"/*.pdb
+          lipo -info "$OUT/$APP"
+          ls -lh "$OUT"
+
+      - name: Upload Artifacts (Windows / Linux)
+        if: runner.os != 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: src-avalon/bin/Release/net10.0/${{ matrix.rid }}/publish/*
+          if-no-files-found: error
+
+      - name: Upload Artifacts (macOS Universal)
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: src-avalon/bin/Release/net10.0/universal/publish/*
+          if-no-files-found: error

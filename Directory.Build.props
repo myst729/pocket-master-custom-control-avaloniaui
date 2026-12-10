@@ -1,0 +1,15 @@
+<Project>
+  <!--
+    发布产物的公共属性：_build.sh 与 GitHub Actions 共用同一份定义，
+    避免两处各写一遍导致参数漂移（本地产物与 CI 产物不一致）。
+
+    仅在 Release + 指定 RID 的发布场景生效，不影响调试构建。
+    framework-dependent 模式在命令行传入的自包含开关会覆盖这里的默认值。
+  -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+</Project>

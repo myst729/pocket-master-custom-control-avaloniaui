@@ -1,0 +1,31 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <!-- 产物名统一为产品名；RootNamespace 保持 PocketAvalon，代码命名空间/嵌入资源名不变 -->
+    <AssemblyName>Pocket Master Custom Control</AssemblyName>
+    <RootNamespace>PocketAvalon</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- exe 文件图标（资源管理器 / 任务栏显示） -->
+    <ApplicationIcon>assets/icon.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Fluent2" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
+    <PackageReference Include="System.IO.Ports" Version="10.0.0" />
+  </ItemGroup>
+
+  <!-- 手册唯一内容源：主仓库 USAGE.md，编译期嵌入，避免发布后找不到外部文件 -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\pocket-master-custom-control\USAGE.md" Link="USAGE.md" />
+  </ItemGroup>
+
+  <!-- 窗口标题栏/任务栏图标：作为 Avalonia 资源嵌入，供 Icon="avares://..." 引用 -->
+  <ItemGroup>
+    <AvaloniaResource Include="assets\icon.ico" />
+  </ItemGroup>
+</Project>

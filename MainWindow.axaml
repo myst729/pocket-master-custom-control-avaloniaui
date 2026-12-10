@@ -1,0 +1,212 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:PocketAvalon"
+        x:Class="PocketAvalon.MainWindow"
+        Title="Pocket Master Custom Control"
+        Icon="avares://Pocket Master Custom Control/assets/icon.ico"
+        Width="920" Height="600"
+        MinWidth="920" MinHeight="600"
+        CanResize="False" CanMaximize="False"
+        Background="#14161a"
+        FontFamily="Microsoft YaHei, Segoe UI, Inter, sans-serif"
+        Foreground="#e6e8eb">
+
+    <Window.Resources>
+        <SolidColorBrush x:Key="BgBrush" Color="#14161a"/>
+        <SolidColorBrush x:Key="HeaderBrush" Color="#171a20"/>
+        <SolidColorBrush x:Key="CardBrush" Color="#1c1f26"/>
+        <SolidColorBrush x:Key="InputBrush" Color="#0f1115"/>
+        <SolidColorBrush x:Key="LineBrush" Color="#2b3038"/>
+        <SolidColorBrush x:Key="TextBrush" Color="#e6e8eb"/>
+        <SolidColorBrush x:Key="MutedBrush" Color="#8b93a1"/>
+        <SolidColorBrush x:Key="AccentBrush" Color="#4f8cff"/>
+        <SolidColorBrush x:Key="LinkBrush" Color="#7fb2ff"/>
+        <SolidColorBrush x:Key="WarnBrush" Color="#f0b429"/>
+        <SolidColorBrush x:Key="OkBrush" Color="#35c07a"/>
+        <SolidColorBrush x:Key="ErrBrush" Color="#ff9c9c"/>
+        <SolidColorBrush x:Key="ErrBgBrush" Color="#2a1a1c"/>
+    </Window.Resources>
+
+    <Window.Styles>
+        <Style Selector="Button.ghost">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="12,7"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Button.ghost:pointerover">
+            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+        </Style>
+        <Style Selector="Button.ghost.active">
+            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+            <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.TitleLink:pointerover">
+            <Setter Property="Foreground" Value="{StaticResource LinkBrush}"/>
+        </Style>
+        <Style Selector="Button.primary">
+            <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="12,7"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Button.danger">
+            <Setter Property="Background" Value="{StaticResource ErrBgBrush}"/>
+            <Setter Property="BorderBrush" Value="#884444"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="{StaticResource ErrBrush}"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="12,7"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+    </Window.Styles>
+
+    <Grid>
+    <DockPanel>
+        <!-- ===== 顶栏 ===== -->
+        <Border DockPanel.Dock="Top" Background="{StaticResource HeaderBrush}"
+                BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1"
+                Padding="16,12">
+            <Grid ColumnDefinitions="Auto,*">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border x:Name="StatusDot" Width="8" Height="8" CornerRadius="4"
+                            Background="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="StatusText" Text="正在查找设备…" Foreground="{StaticResource MutedBrush}"
+                               FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right"
+                            VerticalAlignment="Center">
+                    <TextBlock Text="下载" Foreground="{StaticResource LinkBrush}" FontSize="13"
+                               VerticalAlignment="Center" Cursor="Hand" x:Name="DownloadLink"/>
+                    <Button x:Name="HelpButton" Classes="ghost" Content="手册" Margin="10,0,0,0"/>
+                    <Button x:Name="LogButton" Classes="ghost" Content="日志" Margin="10,0,0,0"/>
+                    <Button x:Name="ConnectButton" Classes="ghost" Content="连接设备" Margin="10,0,0,0"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ===== 主区：整体滚动，日志排在按键表下方 ===== -->
+        <DockPanel>
+            <ScrollViewer>
+                <StackPanel MaxWidth="1200" HorizontalAlignment="Stretch" Margin="16,15,16,15">
+
+                <!-- 标题 -->
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
+                    <TextBlock x:Name="TitleLink" Classes="TitleLink" Text="Pocket Master Custom Control"
+                               FontSize="26" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}"
+                               VerticalAlignment="Center" Cursor="Hand"/>
+                    <TextBlock x:Name="TitleArrow" Text="↗" FontSize="13" Foreground="{StaticResource MutedBrush}"
+                               Margin="4,0,0,0" VerticalAlignment="Top" Cursor="Hand"/>
+                </StackPanel>
+
+                <!-- 操作区 -->
+                <Border Background="{StaticResource CardBrush}" CornerRadius="10" Padding="16">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="ReadButton" Classes="ghost" Content="读取配置" IsEnabled="False"/>
+                            <Button x:Name="SaveButton" Classes="primary" Content="保存修改" Margin="10,0,0,0" IsEnabled="False"/>
+                            <TextBlock x:Name="DirtyText" Text="" Foreground="{StaticResource WarnBrush}"
+                                       FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="ResetButton" Classes="danger" Content="恢复默认" IsEnabled="False"/>
+                            <Button x:Name="ForgetButton" Classes="danger" Content="清除配对信息" Margin="10,0,0,0" IsEnabled="False"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <StackPanel Height="10"/>
+
+                <!-- 按键表（行由 code-behind 动态构建） -->
+                <Border Background="{StaticResource CardBrush}" CornerRadius="10" Padding="16,16,12,16">
+                    <StackPanel>
+                        <Grid ColumnDefinitions="2*,5*,3*" Margin="10,0,10,8">
+                            <TextBlock Grid.Column="0" Text="按键" FontSize="12" Foreground="{StaticResource MutedBrush}" Margin="10,0,0,0"/>
+                            <TextBlock Grid.Column="1" Text="功能" FontSize="12" Foreground="{StaticResource MutedBrush}" Margin="10,0,0,0"/>
+                            <TextBlock Grid.Column="2" Text="取值" FontSize="12" Foreground="{StaticResource MutedBrush}" Margin="10,0,0,0"/>
+                        </Grid>
+                        <Border Height="1" Background="{StaticResource LineBrush}" Margin="10,0,10,6"/>
+                        <StackPanel x:Name="KeyRowsHost" Margin="10,0,10,0"/>
+                        <TextBlock x:Name="NoteText" TextWrapping="Wrap" FontSize="12" LineHeight="22"
+                                   Foreground="{StaticResource MutedBrush}" Margin="20,14,20,0"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- 日志区：排在按键表下方，随主区一起滚动 -->
+                <Border x:Name="LogCard" Background="{StaticResource CardBrush}" CornerRadius="10" Margin="0,10,0,0"
+                        Padding="16" IsVisible="False">
+                    <Grid RowDefinitions="Auto,270,Auto">
+                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                            <TextBlock Grid.Column="0" Text="日志" FontSize="13" FontWeight="SemiBold"
+                                       Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                <Button x:Name="VerboseButton" Classes="ghost" Content="详细日志：关" IsEnabled="False"/>
+                                <Button x:Name="ClearLogButton" Classes="ghost" Content="清空" Margin="10,0,0,0"/>
+                            </StackPanel>
+                        </Grid>
+                        <Border Grid.Row="1" Background="{StaticResource InputBrush}" BorderBrush="{StaticResource LineBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,10,0,0">
+                            <ScrollViewer x:Name="LogScroll">
+                                <TextBlock x:Name="LogText" FontFamily="Consolas, monospace"
+                                           FontSize="12" TextWrapping="Wrap" LineHeight="19"/>
+                            </ScrollViewer>
+                        </Border>
+                        <!-- 命令框：14 条协议命令均可在此发送，回车执行，↑↓ 翻历史 -->
+                        <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="0,8,0,0">
+                            <TextBox x:Name="CmdInput" Grid.Column="0"
+                                     FontFamily="Consolas, monospace" FontSize="12"
+                                     Background="{StaticResource InputBrush}"
+                                     BorderBrush="{StaticResource LineBrush}"
+                                     CornerRadius="6" Padding="8,6"
+                                     IsEnabled="False" KeyDown="OnCmdKeyDown"/>
+                            <Button x:Name="CmdSendButton" Grid.Column="1" Classes="ghost"
+                                    Content="发送" Margin="8,0,0,0" IsEnabled="False"/>
+                        </Grid>
+                    </Grid>
+                </Border>
+
+            </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+    </DockPanel>
+
+        <!-- ===== 手册覆盖层（原窗体切换，不新开窗口） ===== -->
+        <Grid x:Name="HelpOverlay" IsVisible="False">
+            <Border Background="#99000000"/>
+            <Border MaxWidth="1200" Margin="24"
+                    HorizontalAlignment="Center" VerticalAlignment="Stretch"
+                    Background="#1c1f26" BorderBrush="#2b3038" BorderThickness="1"
+                    CornerRadius="10">
+                <local:HelpWindow x:Name="HelpView"/>
+            </Border>
+        </Grid>
+
+        <!-- ===== 确认覆盖层（原窗体二次确认，对齐网页版 HTML 弹窗，不弹独立窗口） ===== -->
+        <Grid x:Name="ConfirmOverlay" IsVisible="False">
+            <Border Background="#99000000"/>
+            <Border Width="440" MaxWidth="600" Padding="20"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Background="#1c1f26" BorderBrush="#2b3038" BorderThickness="1"
+                    CornerRadius="10">
+                <StackPanel>
+                    <TextBlock x:Name="ConfirmTitle" Text="确认操作" FontSize="14"
+                               FontWeight="SemiBold" Foreground="{StaticResource TextBrush}"
+                               Margin="0,0,0,10"/>
+                    <TextBlock x:Name="ConfirmMessage" TextWrapping="Wrap" FontSize="13"
+                               LineHeight="21" Foreground="#c8ced8" Margin="0,0,0,20"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
+                        <Button x:Name="ConfirmCancel" Classes="ghost" Content="取消"/>
+                        <Button x:Name="ConfirmOk" Classes="danger" Content="确定"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

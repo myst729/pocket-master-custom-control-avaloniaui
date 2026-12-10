@@ -1,0 +1,57 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="PocketAvalon.HelpWindow"
+        Background="#14161a"
+        FontFamily="Microsoft YaHei, Segoe UI, sans-serif"
+        Foreground="#e6e8eb">
+
+    <UserControl.Resources>
+        <SolidColorBrush x:Key="HHeader" Color="#171a20"/>
+        <SolidColorBrush x:Key="HCard" Color="#1c1f26"/>
+        <SolidColorBrush x:Key="HInput" Color="#0f1115"/>
+        <SolidColorBrush x:Key="HLine" Color="#2b3038"/>
+        <SolidColorBrush x:Key="HText" Color="#e6e8eb"/>
+        <SolidColorBrush x:Key="HMuted" Color="#8b93a1"/>
+        <SolidColorBrush x:Key="HAccent" Color="#4f8cff"/>
+        <SolidColorBrush x:Key="HAccentBg" Color="#1c2c46"/>
+    </UserControl.Resources>
+
+    <DockPanel>
+        <!-- 顶栏 -->
+        <Border DockPanel.Dock="Top" Background="{StaticResource HHeader}"
+                BorderBrush="{StaticResource HLine}" BorderThickness="0,0,0,1"
+                Padding="20,14">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Grid.Column="0" Text="Pocket Master Custom Control · 用户手册"
+                           FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" x:Name="CloseButton" Content="关闭"
+                        FontSize="13" Padding="12,6" Cursor="Hand"
+                        Background="Transparent" Foreground="{StaticResource HMuted}"
+                        BorderBrush="{StaticResource HLine}" BorderThickness="1" CornerRadius="14"/>
+            </Grid>
+        </Border>
+
+        <!-- 两栏 -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="160"/>
+                <ColumnDefinition Width="1"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- 目录 -->
+            <Border Grid.Column="0" Background="{StaticResource HCard}" Padding="10,14">
+                <ScrollViewer>
+                    <StackPanel x:Name="TocPanel" Spacing="3"/>
+                </ScrollViewer>
+            </Border>
+            <Border Grid.Column="1" Background="{StaticResource HLine}"/>
+
+            <!-- 正文 -->
+            <ScrollViewer Grid.Column="2" x:Name="BodyScroll" Padding="30,0,36,36"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="BodyPanel" MaxWidth="820" HorizontalAlignment="Stretch" Spacing="3"/>
+            </ScrollViewer>
+        </Grid>
+    </DockPanel>
+</UserControl>
